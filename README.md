@@ -6,9 +6,6 @@ A disaster drill for MariaDB FLASHBACK: break a table the way it breaks in produ
 back from the binary log with `mariadb-binlog --flashback`, prove the data is back, and time
 that against restoring a backup.
 
-**Status:** the drill, the recovery tool and the benchmark are done. The experiments on FLASHBACK's
-limits come in the next commit.
-
 ## Requirements
 
 Docker with Compose, `make`, and Python 3.13 or newer. The drill uses the standard library only;
@@ -20,6 +17,7 @@ the benchmark report needs [uv](https://docs.astral.sh/uv/), which installs matp
 cp .env.example .env # the root password lives in .env
 make up              # start MariaDB with the binlog settings FLASHBACK needs
 make drill           # seed 100,000 customers, stage both disasters, roll back, verify
+make limits          # show what FLASHBACK cannot undo, one experiment at a time (about 30 seconds)
 make bench           # time FLASHBACK against two kinds of restore (about 17 minutes)
 make down            # stop it and delete the data
 ```
@@ -45,7 +43,7 @@ order_items          0           0
 file                    start      stop  time                    rows  sql
 mariadb-bin.000001   26443697  29456392  2026-11-30 11:38:35   100000  UPDATE accounts SET balance = 0
 == 5. flashback
-+ mariadb-binlog --flashback -d shop '--start-datetime=2026-11-30 11:38:35' /var/lib/mysql/mariadb-bin.000001 | mariadb shop
++ mariadb-binlog --flashback -d shop '--start-datetime=2026-11-30 11:38:35' /var/lib/mysql/mariadb-bin.000001 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
 == 6. verify
 table          missing  unexpected
 customers            0           0
@@ -180,6 +178,71 @@ Seconds to recover: median of five runs, with the fastest and slowest run in bra
 | `binlog_format = ROW` | Row events hold the changed rows. Statement events hold only the SQL text. |
 | `binlog_row_image = FULL` | Reversing an `UPDATE` needs every column of the row as it was before. |
 | `max_allowed_packet = 1G` | A flashback sends all rows of one statement as a single `BINLOG` statement. For the 1,000,000-row `UPDATE` that is 41 MB, and with the 16 MB default the server drops the connection (`Got a packet bigger than 'max_allowed_packet' bytes`) and nothing is rolled back. The client needs the same limit. |
+
+## What FLASHBACK can and cannot undo
+
+`make limits` runs [`limits.py`](limits.py): thirteen experiments that each break a fresh shop
+in one way, run a flashback, and print the command's exit status next to what `verify` finds.
+The full output is in [`results/limits.txt`](results/limits.txt); every line of the tables
+below comes from it or from the drill.
+
+**The rule that covers all of it: an exit status of 0 says the commands ran without an error.
+It does not say the data is back. Compare the data afterwards.**
+
+### It undoes
+
+| What | Shown by |
+|---|---|
+| `UPDATE`, `DELETE` and `INSERT` logged as full row images, on tables with a primary key | the drill, and 90 verified recoveries in the benchmark |
+| Columns the statement never named, such as `updated_at` | drill, disaster 1 |
+| Rows a trigger wrote in the same statement | *-T on a statement that wrote to two tables*, the run without `-T` |
+
+### It undoes nothing and reports success
+
+| Situation | What happens |
+|---|---|
+| The change is not in the binary log (`sql_log_bin = 0` in that session; with `log_bin` off that is every change) | Exit 0, data unchanged. |
+| `binlog_format = STATEMENT` | Exit 0, data unchanged. The log holds the SQL text and no rows. |
+| `binlog_row_image = MINIMAL`, an `UPDATE` | Exit 0, data unchanged. |
+| `binlog_row_image = MINIMAL`, a `DELETE` | Exit 0. The rows come back with their key only: `balance` is `0.00` and `updated_at` is the current time. |
+| DDL: `TRUNCATE` | Exit 0, the 4,000 rows stay gone. The documentation says the same of `DROP` and `ALTER`. |
+| Rows deleted through `ON DELETE CASCADE` | Exit 0, the parent rows return without their children (drill, disaster 2). |
+| The binlog file has expired (`binlog_expire_logs_seconds`) | Exit 0, data unchanged. Retention is the length of the undo window. |
+
+### It fails and changes nothing
+
+| Situation | What happens |
+|---|---|
+| The reversed statement is bigger than `max_allowed_packet` | `ERROR 1153: Got a packet bigger than 'max_allowed_packet' bytes`. Every row of one statement travels as a single `BINLOG` statement. |
+| A damaged row was deleted afterwards, and only the disaster is undone | `ERROR 1032: Can't find record in 'accounts'`. All 1,000 rows stay damaged. |
+| `-T accounts` on a statement that also wrote to a second table through a trigger | `ERROR 1064`, a syntax error in the SQL that `mariadb-binlog` produced. Without `-T` the same flashback works. |
+
+### It works and undoes more than intended
+
+| Situation | What happens |
+|---|---|
+| `--start-datetime`, with a good change in the same second as the disaster | The good change is undone too. Time is counted in whole seconds; a position is exact. |
+| A customer changed a damaged row afterwards, and only the disaster is undone | The later change is overwritten without a warning: the balance of 50.00 goes back to 79.19. |
+| An undo from a position to the end of the log, after an earlier flashback | It reverses the earlier flashback as well, and all 1,000 accounts are damaged again. A flashback is written to the binary log like any other change. |
+
+### It works, slowly
+
+| Situation | What happens |
+|---|---|
+| The table has no primary key | The same 10,000-row disaster takes 6.0 s to undo, against 0.1 s with a primary key. |
+
+### At 3am
+
+1. Stop writes to the damaged tables if you can. Later changes to the same rows are either
+   overwritten or make the undo fail.
+2. Find the bad transaction with `./fb.py transactions --since '…'`. If it is not in the list,
+   the binlog has no row events for it and FLASHBACK cannot undo it: restore a backup.
+3. Undo by position. Give `--stop` when good transactions follow, and never let the range
+   include an earlier flashback.
+4. Verify. Compare with a known-good copy, and check every table that hangs off the damaged
+   one with `ON DELETE CASCADE`.
+5. If the undo fails or the data is still wrong, restore a backup. The benchmark above says
+   what that costs.
 
 ## Data model
 

@@ -28,3 +28,9 @@ def binlogs():
     """Names of the server's binlog files, oldest first, e.g. mariadb-bin.000001."""
     # Each row is (file name, file size); row[0] keeps the name.
     return [row[0] for row in sql("SHOW BINARY LOGS")]
+
+
+def binlog_position():
+    """Where the binary log ends right now, as (file name, position)."""
+    file, position = sql("SHOW BINLOG STATUS")[0][:2]
+    return file, int(position)

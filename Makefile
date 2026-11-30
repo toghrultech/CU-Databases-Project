@@ -15,5 +15,8 @@ bench:  ## time FLASHBACK against a dump restore and a physical restore (about 1
 	uv run bench.py
 	uv run report.py
 
+limits:  ## show what FLASHBACK cannot undo, one experiment at a time (about 30 seconds)
+	PYTHONUNBUFFERED=1 ./limits.py 2>&1 | tee results/limits.txt
+
 down:  ## stop MariaDB and delete its data
 	docker compose down -v

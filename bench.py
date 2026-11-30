@@ -8,8 +8,8 @@ import time
 from pathlib import Path
 
 from backup import restore_dump, restore_physical, take_backups
-from container import sql, sql_file
-from fb import flashback, verify
+from container import binlog_position, sql, sql_file
+from fb import flashback, seed, verify
 
 RUNS = 5
 METHODS = ["flashback", "dump restore", "physical restore"]
@@ -26,7 +26,7 @@ RESULTS = Path("results/benchmark.csv")
 def timed_recovery(method, damaged):
     """Damage the accounts table, recover with one method, and return the seconds it took."""
     # The binlog position just before the disaster: the point FLASHBACK goes back to.
-    file, position = sql("SHOW BINLOG STATUS")[0][:2]
+    file, position = binlog_position()
     sql(f"UPDATE accounts SET balance = 0 WHERE customer_id <= {damaged:d}")
 
     started = time.perf_counter()
@@ -50,7 +50,7 @@ def main():
         results.writerow(["customers", "damaged_rows", "method", "run", "seconds"])
 
         for customers, damaged in SCENARIOS:
-            sql(f"SET @n = {customers:d};" + Path("sql/seed.sql").read_text())
+            seed(customers)
             sql_file("sql/snapshot.sql")
             take_backups()
 

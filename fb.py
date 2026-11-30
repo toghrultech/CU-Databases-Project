@@ -3,6 +3,7 @@
 import argparse
 import shlex
 import sys
+from pathlib import Path
 
 from container import BINLOG_DIR, binlogs, db, sql, sql_file
 from transactions import list_transactions, print_transactions
@@ -19,7 +20,9 @@ def flashback(options, files, table=None):
     if table:
         command += ["-T", table]
     # The client needs the same packet limit as the server; see conf/flashback.cnf.
-    pipeline = shlex.join(command + [BINLOG_DIR + file for file in files]) + " | mariadb --max-allowed-packet=1G shop"
+    # On an error it would print the failing statement, which here is megabytes of row data.
+    client = "mariadb --max-allowed-packet=1G --skip-print-query-on-error shop"
+    pipeline = shlex.join(command + [BINLOG_DIR + file for file in files]) + " | " + client
     print("+", pipeline)
     # pipefail: fail if mariadb-binlog fails, where plain sh only checks the last command.
     db("bash", "-o", "pipefail", "-c", pipeline)
@@ -38,6 +41,11 @@ def undo_from(file, start, stop=None, table=None):
         files = binlogs()
         later_files = files[files.index(file):]
         flashback([f"--start-position={start}"], later_files, table)
+
+
+def seed(customers):
+    """Empty the shop and fill it with this many customers; see sql/seed.sql."""
+    sql(f"SET @n = {customers:d};" + Path("sql/seed.sql").read_text())
 
 
 def verify(quiet=False):

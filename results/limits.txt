@@ -1,0 +1,156 @@
+
+=== the change was never written to the binary log (sql_log_bin = 0)
++ mariadb-binlog --flashback -d shop --start-position=7461673 /var/lib/mysql/mariadb-bin.000007 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+SELECT * FROM accounts WHERE customer_id = 1
+    1 0.00 2026-11-30 14:44:52
+
+=== binlog_format = STATEMENT
++ mariadb-binlog --flashback -d shop --start-position=7724189 /var/lib/mysql/mariadb-bin.000007 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+SELECT * FROM accounts WHERE customer_id = 1
+    1 0.00 2026-11-30 14:44:53
+
+=== binlog_row_image = MINIMAL, an UPDATE
++ mariadb-binlog --flashback -d shop --start-position=7986876 /var/lib/mysql/mariadb-bin.000007 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+SELECT * FROM accounts WHERE customer_id = 1
+    1 0.00 2026-11-30 14:44:54
+
+=== binlog_row_image = MINIMAL, a DELETE
++ mariadb-binlog --flashback -d shop --start-position=8265643 /var/lib/mysql/mariadb-bin.000007 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+SELECT * FROM accounts WHERE customer_id = 1
+    1 0.00 2026-11-30 14:44:55
+
+=== DDL: TRUNCATE
++ mariadb-binlog --flashback -d shop --start-position=8555470 /var/lib/mysql/mariadb-bin.000007 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts             0           0
+orders               0           0
+order_items       4000           0
+SELECT COUNT(*) FROM order_items
+    0
+
+=== the binlog file has expired (binlog_expire_logs_seconds)
++ mariadb-binlog --flashback -d shop '--start-datetime=2026-11-30 14:44:58' /var/lib/mysql/mariadb-bin.000008 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+
+=== max_allowed_packet is smaller than the reversed statement
++ mariadb-binlog --flashback -d shop --start-position=262906 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+ERROR 1153 (08S01) at line 25: Got a packet bigger than 'max_allowed_packet' bytes
+flashback: FAILED, exit status 1
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+
+=== a good change and the disaster in the same second, undone by time
++ mariadb-binlog --flashback -d shop '--start-datetime=2026-11-30 14:45:03' /var/lib/mysql/mariadb-bin.000008 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+the snapshot predates the good change, so 0 differences means it was undone too:
+table          missing  unexpected
+customers            0           0
+accounts             0           0
+orders               0           0
+order_items          0           0
+
+=== a later change to a damaged row, then undo only the disaster
+SELECT * FROM accounts WHERE customer_id = 1
+    1 50.00 2026-11-30 14:45:04
++ mariadb-binlog --flashback -d shop --start-position=920266 --stop-position=950585 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+SELECT * FROM accounts WHERE customer_id = 1
+    1 79.19 2026-01-01 00:00:01
+
+=== a later delete of a damaged row, then undo only the disaster
++ mariadb-binlog --flashback -d shop --start-position=1284468 --stop-position=1314787 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+ERROR 1032 (HY000) at line 25: Can't find record in 'accounts'
+flashback: FAILED, exit status 1
+table          missing  unexpected
+customers            0           0
+accounts          1000         999
+orders               0           0
+order_items          0           0
+
+=== an open-ended undo after an earlier flashback
+first undo: only the disaster
++ mariadb-binlog --flashback -d shop --start-position=1577545 --stop-position=1607864 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts             0           0
+orders               1           1
+order_items          0           0
+second undo: the smaller mistake, from its position to the end of the log
++ mariadb-binlog --flashback -d shop --start-position=1607864 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+
+=== -T on a statement that wrote to two tables
+SELECT COUNT(*) FROM audit
+    1000
+with -T accounts
++ mariadb-binlog --flashback -d shop --start-position=2013774 -T accounts /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+ERROR 1064 (42000) at line 17: You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near '9IsNaxMBAAAAOAAAAAAAAAAAAGwCAAAAAAFABHNob3AACGFjY291bnRzAAMD9hEDDAIAAL80Eb8=
+...' at line 1
+flashback: FAILED, exit status 1
+table          missing  unexpected
+customers            0           0
+accounts          1000        1000
+orders               0           0
+order_items          0           0
+without -T
++ mariadb-binlog --flashback -d shop --start-position=2013774 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+table          missing  unexpected
+customers            0           0
+accounts             0           0
+orders               0           0
+order_items          0           0
+SELECT COUNT(*) FROM audit
+    0
+
+=== a table without a primary key
++ mariadb-binlog --flashback -d shop --start-position=5178986 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+accounts: 0.1 s
+SELECT COUNT(*) FROM accounts WHERE balance = 0
+    0
++ mariadb-binlog --flashback -d shop --start-position=6188995 /var/lib/mysql/mariadb-bin.000009 | mariadb --max-allowed-packet=1G --skip-print-query-on-error shop
+flashback: exit status 0
+ledger: 6.0 s
+SELECT COUNT(*) FROM ledger WHERE balance = 0
+    0
