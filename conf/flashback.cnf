@@ -2,3 +2,4 @@
 log_bin          = mariadb-bin   # saves bins in the format: mariadb-bin.000001, mariadb-bin.000002 and so on
 binlog_format    = ROW           # ROW vs STATEMENT - STATEMENT is lossy
 binlog_row_image = FULL          # FULL vs MINIMAL - minimal works for replaying forward but not FLASHBACK
+max_allowed_packet = 1G          # a flashback sends all rows of a statement as one BINLOG statement: 41 MB for 1M accounts, over the 16M default

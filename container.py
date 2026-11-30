@@ -4,10 +4,15 @@ import subprocess
 BINLOG_DIR = "/var/lib/mysql/"
 
 
+def compose(*arguments, stdin=None):
+    """Run a docker compose command and return what it prints."""
+    return subprocess.run(["docker", "compose", "--progress", "quiet", *arguments],
+                          input=stdin, stdout=subprocess.PIPE, text=True, check=True).stdout
+
+
 def db(*command, stdin=None):
     """Run a command inside the MariaDB container and return what it prints."""
-    return subprocess.run(["docker", "compose", "exec", "-T", "db", *command],
-                          input=stdin, stdout=subprocess.PIPE, text=True, check=True).stdout
+    return compose("exec", "-T", "db", *command, stdin=stdin)
 
 
 def sql(text):

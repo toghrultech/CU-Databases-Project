@@ -18,7 +18,8 @@ def flashback(options, files, table=None):
     command = ["mariadb-binlog", "--flashback", "-d", "shop", *options]
     if table:
         command += ["-T", table]
-    pipeline = shlex.join(command + [BINLOG_DIR + file for file in files]) + " | mariadb shop"
+    # The client needs the same packet limit as the server; see conf/flashback.cnf.
+    pipeline = shlex.join(command + [BINLOG_DIR + file for file in files]) + " | mariadb --max-allowed-packet=1G shop"
     print("+", pipeline)
     # pipefail: fail if mariadb-binlog fails, where plain sh only checks the last command.
     db("bash", "-o", "pipefail", "-c", pipeline)
@@ -39,12 +40,13 @@ def undo_from(file, start, stop=None, table=None):
         flashback([f"--start-position={start}"], later_files, table)
 
 
-def verify():
+def verify(quiet=False):
     """Compare every table with its snapshot. True if nothing differs."""
     rows = sql_file("sql/verify.sql")
-    print(f"{'table':<12}{'missing':>10}{'unexpected':>12}")
-    for table, missing, unexpected in rows:
-        print(f"{table:<12}{missing:>10}{unexpected:>12}")
+    if not quiet:
+        print(f"{'table':<12}{'missing':>10}{'unexpected':>12}")
+        for table, missing, unexpected in rows:
+            print(f"{table:<12}{missing:>10}{unexpected:>12}")
     return all(row[1:] == ["0", "0"] for row in rows)
 
 

@@ -11,5 +11,9 @@ drill: seed  ## break the shop twice, roll each disaster back, verify
 	./fb.py drill update
 	./fb.py drill deploy
 
+bench:  ## time FLASHBACK against a dump restore and a physical restore (about 17 minutes)
+	uv run bench.py
+	uv run report.py
+
 down:  ## stop MariaDB and delete its data
 	docker compose down -v
