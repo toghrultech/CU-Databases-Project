@@ -1,0 +1,20 @@
+services:
+  db:
+    image: mariadb:12.3.4
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      MARIADB_DATABASE: shop
+      MYSQL_PWD: ${MARIADB_ROOT_PASSWORD}   # lets `mariadb` inside the container log in as root
+    volumes:
+      - data:/var/lib/mysql
+      - backup:/backup   # the benchmark keeps its backups here
+      - ./conf/flashback.cnf:/etc/mysql/conf.d/flashback.cnf:ro
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  data:
+  backup:
